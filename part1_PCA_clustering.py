@@ -4,8 +4,10 @@
 # Modify this script based on your own project question (cancer type(s) and cancer hallmark of interest)
 
 #%% Import required packages. 'pip install scikit-learn' if you don't have it yet.
+
 import pandas as pd
 import matplotlib.pyplot as plt
+import scipy
 import seaborn as sns
 from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
@@ -19,21 +21,69 @@ expression = pd.read_csv('train_expression_log2TPM.csv', index_col=0)  # trainin
 metadata = pd.read_csv("train_metadata.csv", index_col=0)  # training metadata
 hallmarks = pd.read_csv("hallmark_genes_core.csv") # one column per hallmark
 
-#%%  2. Filter genes based on hallmark and samples based on metadata
-HALLMARK = "Resisting Cell Death"           # column name(s) in hallmark_genes_core.csv
-genes = hallmarks[HALLMARK].dropna()        # drop the NA values in hallmark column
-X = expression[genes]                       # expression data for selected hallmark
-metadata = metadata.loc[X.index]               # match metadata rows to expression rows using the sample ID
+#%% 2. Filter genes and samples for research question
 
-print(f"{X.shape[1]} genes, {X.shape[0]} samples") # print the number of genes and samples
+HALLMARK = "Sustaining Proliferative Signaling"
+
+# Get hallmark genes and remove NA values
+genes = hallmarks[HALLMARK].dropna().astype(str)
+
+# Keep only genes that actually exist in the expression matrix
+genes = [gene for gene in genes if gene in expression.columns]
+
+# Filter expression matrix to selected genes
+X = expression.loc[:, genes]
+
+# Align metadata with expression samples
+metadata = metadata.loc[X.index]
+
+# Keep colorectal cancer samples (colon + rectal)
+keep_cancer = metadata["cancer_type"].isin(["COAD", "READ"])
+
+X = X.loc[keep_cancer]
+metadata = metadata.loc[keep_cancer]
+import re
+
+def classify_stage(value):
+    if pd.isna(value):
+        return None
+
+    value = str(value).strip().upper()
+
+    match = re.match(r"STAGE\s+(IV|III|II|I)(?:[A-C])?\b", value)
+    if not match:
+        return None
+
+    roman = match.group(1)
+
+    if roman in ["I", "II"]:
+        return "Early"
+    if roman in ["III", "IV"]:
+        return "Late"
+
+    return None
+
+metadata["stage_group"] = metadata["ajcc_pathologic_tumor_stage"].apply(classify_stage)
+
+valid_stage = metadata["stage_group"].notna()
+X = X.loc[valid_stage]
+metadata = metadata.loc[valid_stage]
+
+print("Hallmark genes:", len(genes))
+print("Usable samples:", len(X))
+print(metadata["cancer_type"].value_counts())
+print(metadata["stage_group"].value_counts())
+
 
 #%% 3. Plot the top 10 most highly expressed genes across samples
-top10 = X.mean().nlargest(10).index 
+#%% 3. Plot the top 10 most highly expressed genes across samples
+top10 = X.mean().nlargest(10).index
+
 sns.boxplot(data=X[top10], fliersize=0.5)
 plt.xlabel("Gene")
 plt.ylabel("Expression (log2(TPM))")
 plt.xticks(rotation=45)
-plt.title("Top 10 most highly expressed genes")
+plt.title("Top 10 Most Highly Expressed Genes in Colorectal Cancer")
 plt.tight_layout()
 plt.show()
 
@@ -52,7 +102,7 @@ plt.tight_layout()
 plt.show()
 
 #%% 5. Make scatterplot of PCA results, colored by metadata category
-metadata_label = "cancer_type" # label by cancer_type
+metadata_label = "stage_group"# label by stage_group
 plt.figure(figsize=(8, 6))
 sns.scatterplot(x=PCs["PC1"], y=PCs["PC2"], hue=metadata[metadata_label], s=12, palette="husl") # plotting PC1 vs. PC2
 plt.xlabel(f"PC1 ({variance_explained[0]:.1f}%)")
@@ -140,7 +190,23 @@ plt.tight_layout()
 plt.show()
 
 #%% Additonal exploration: plot fraction of cancer types in each cluster 
-ct = pd.crosstab(km_labels, metadata[metadata_label], normalize="index")   # each row sums to 1
-sns.heatmap(ct, vmin = 0, vmax = 1, cmap="viridis", cbar_kws={"label": "Fraction of cluster"})
-plt.xlabel(metadata_label); plt.ylabel("Cluster")
+# Additional exploration: fraction of early/late stages in each cluster
+ct = pd.crosstab(km_labels, metadata["stage_group"], normalize="index")
+
+sns.heatmap(
+    ct,
+    vmin=0,
+    vmax=1,
+    cmap="viridis",
+    annot=True,
+    cbar_kws={"label": "Fraction of cluster"}
+)
+
+plt.xlabel("Cancer Stage Group")
+plt.ylabel("Cluster")
+plt.title("Early vs Late Stage Composition of Clusters")
+plt.tight_layout()
 plt.show()
+
+
+# %%
