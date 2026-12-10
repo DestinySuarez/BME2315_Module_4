@@ -207,6 +207,3 @@ plt.ylabel("Cluster")
 plt.title("Early vs Late Stage Composition of Clusters")
 plt.tight_layout()
 plt.show()
-
-
-# %%
